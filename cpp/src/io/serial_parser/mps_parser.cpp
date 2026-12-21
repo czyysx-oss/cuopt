@@ -291,6 +291,30 @@ size_t order_by_canonical_pair(const std::vector<i_t>& rows,
   return num_ranks;
 }
 
+// Keep the prefix strictly ordered with at most one adjacent swap per entry.
+// Only distinct upper-triangle keys cross, so fallback still sums duplicates in input order.
+template <typename i_t, typename f_t>
+bool try_order_upper_triangle(f_t eps,
+                              std::vector<i_t>& rows,
+                              std::vector<i_t>& cols,
+                              std::vector<f_t>& vals)
+{
+  for (size_t k = 0; k < vals.size(); ++k) {
+    if (rows[k] > cols[k] || !(std::abs(vals[k]) > eps)) { return false; }
+    if (k == 0) { continue; }
+    const auto previous = std::tie(rows[k - 1], cols[k - 1]);
+    const auto current  = std::tie(rows[k], cols[k]);
+    if (previous < current) { continue; }
+    if (previous == current || (k > 1 && std::tie(rows[k - 2], cols[k - 2]) >= current)) {
+      return false;
+    }
+    std::swap(rows[k - 1], rows[k]);
+    std::swap(cols[k - 1], cols[k]);
+    std::swap(vals[k - 1], vals[k]);
+  }
+  return true;
+}
+
 }  // namespace
 
 namespace cuopt::mathematical_optimization::io {
@@ -488,18 +512,8 @@ void canonicalize_coo_matrix(std::vector<i_t>& rows,
     return;
   }
 
-  // Strict row-major order in the upper triangle excludes duplicates and transposed pairs.
-  // Each coefficient must also pass the same cutoff as a single-entry run below.
-  const f_t eps  = std::numeric_limits<f_t>::epsilon();
-  bool canonical = true;
-  for (size_t k = 0; k < nnz; ++k) {
-    if (rows[k] > cols[k] || !(std::abs(vals[k]) > eps) ||
-        (k > 0 && (rows[k - 1] > rows[k] || (rows[k - 1] == rows[k] && cols[k - 1] >= cols[k])))) {
-      canonical = false;
-      break;
-    }
-  }
-  if (canonical) { return; }
+  const f_t eps = std::numeric_limits<f_t>::epsilon();
+  if (try_order_upper_triangle(eps, rows, cols, vals)) { return; }
 
   // Both orientations of an off-diagonal pair share a canonical key, as do exact duplicates, so
   // ordering by it makes every group that must merge contiguous.

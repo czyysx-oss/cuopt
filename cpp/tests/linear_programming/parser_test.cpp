@@ -2976,9 +2976,9 @@ TEST(canonicalize_coo_matrix, keeps_ordered_upper_triangle_in_place)
 TEST(canonicalize_coo_matrix, filters_small_coefficients_in_ordered_input)
 {
   constexpr double eps     = std::numeric_limits<double>::epsilon();
-  std::vector<int> rows    = {0, 0, 1, 1, 2};
-  std::vector<int> cols    = {0, 1, 1, 2, 2};
-  std::vector<double> vals = {2 * eps, -eps, 0.0, -2 * eps, eps};
+  std::vector<int> rows    = {0, 0, 1, 2};
+  std::vector<int> cols    = {0, 1, 2, 2};
+  std::vector<double> vals = {2 * eps, -eps, -2 * eps, eps};
   coo_canonicalization_scratch_t<int, double> scratch;
   canonicalize_coo_matrix(rows, cols, vals, scratch);
 
@@ -2987,32 +2987,74 @@ TEST(canonicalize_coo_matrix, filters_small_coefficients_in_ordered_input)
   EXPECT_THAT(vals, ElementsAre(2 * eps, -2 * eps));
 }
 
+TEST(canonicalize_coo_matrix, drops_zero_in_ordered_input)
+{
+  std::vector<int> rows    = {0, 0, 1};
+  std::vector<int> cols    = {0, 1, 1};
+  std::vector<double> vals = {2.0, 0.0, 4.0};
+  coo_canonicalization_scratch_t<int, double> scratch;
+  canonicalize_coo_matrix(rows, cols, vals, scratch);
+
+  EXPECT_THAT(rows, ElementsAre(0, 1));
+  EXPECT_THAT(cols, ElementsAre(0, 1));
+  EXPECT_THAT(vals, ElementsAre(2.0, 4.0));
+}
+
+TEST(canonicalize_coo_matrix, sorts_decreasing_rows_with_increasing_columns)
+{
+  std::vector<int> rows    = {1, 0};
+  std::vector<int> cols    = {1, 2};
+  std::vector<double> vals = {4.0, 1.0};
+  coo_canonicalization_scratch_t<int, double> scratch;
+  canonicalize_coo_matrix(rows, cols, vals, scratch);
+
+  EXPECT_THAT(rows, ElementsAre(0, 1));
+  EXPECT_THAT(cols, ElementsAre(2, 1));
+  EXPECT_THAT(vals, ElementsAre(1.0, 4.0));
+}
+
 TEST(canonicalize_coo_matrix, sorts_a_late_inversion_within_a_row)
 {
   std::vector<int> rows    = {0, 0, 1, 1};
   std::vector<int> cols    = {0, 1, 3, 2};
   std::vector<double> vals = {1.0, 2.0, 4.0, 3.0};
+  const auto* val_data     = vals.data();
   coo_canonicalization_scratch_t<int, double> scratch;
   canonicalize_coo_matrix(rows, cols, vals, scratch);
 
+  EXPECT_EQ(vals.data(), val_data);
   EXPECT_THAT(rows, ElementsAre(0, 0, 1, 1));
   EXPECT_THAT(cols, ElementsAre(0, 1, 2, 3));
   EXPECT_THAT(vals, ElementsAre(1.0, 2.0, 3.0, 4.0));
 }
 
+TEST(canonicalize_coo_matrix, merges_nonadjacent_duplicates)
+{
+  std::vector<int> rows    = {0, 0, 0};
+  std::vector<int> cols    = {1, 2, 1};
+  std::vector<double> vals = {1.0, 2.0, 3.0};
+  coo_canonicalization_scratch_t<int, double> scratch;
+  canonicalize_coo_matrix(rows, cols, vals, scratch);
+
+  EXPECT_THAT(rows, ElementsAre(0, 0));
+  EXPECT_THAT(cols, ElementsAre(1, 2));
+  EXPECT_THAT(vals, ElementsAre(4.0, 2.0));
+}
+
 TEST(canonicalize_coo_matrix, preserves_input_order_when_summing_duplicates)
 {
-  // Adding 1 before the large terms cancel would round it away.
+  // The first swap moves (0,3) past (0,1). The later transpose must still cancel
+  // the first large term before adding 1, which would otherwise round away.
   const double large       = std::ldexp(1.0, std::numeric_limits<double>::digits + 2);
-  std::vector<int> rows    = {0, 1, 3, 0};
-  std::vector<int> cols    = {3, 2, 0, 3};
+  std::vector<int> rows    = {0, 0, 3, 0};
+  std::vector<int> cols    = {3, 1, 0, 3};
   std::vector<double> vals = {large, 2.0, -large, 1.0};
   coo_canonicalization_scratch_t<int, double> scratch;
   canonicalize_coo_matrix(rows, cols, vals, scratch);
 
-  EXPECT_THAT(rows, ElementsAre(0, 1));
-  EXPECT_THAT(cols, ElementsAre(3, 2));
-  EXPECT_THAT(vals, ElementsAre(1.0, 2.0));
+  EXPECT_THAT(rows, ElementsAre(0, 0));
+  EXPECT_THAT(cols, ElementsAre(1, 3));
+  EXPECT_THAT(vals, ElementsAre(2.0, 1.0));
 }
 
 TEST(append_quadratic_constraint, merges_duplicate_entries)
