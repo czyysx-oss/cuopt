@@ -165,29 +165,31 @@ void triples_to_csr_flat(const coo_entries_t<i_t, f_t>& entries,
 }
 
 /**
- * @brief One stable counting pass of an LSD radix sort: sorts the entry indices in `order` by
- * `key[entry]`, which must lie in [0, key_range).
+ * @brief One stable counting pass over all entries with keys in [0, key_range).
+ * The first pass uses the implicit input order; subsequent passes use the permutation in `order`.
  *
  * @param scratch Second buffer, same size as `order`; the pass writes into it, then swaps.
  * @param count Per-key counters, resized internally.
  */
-template <typename i_t>
+template <bool first_pass, typename i_t>
 void counting_sort_pass(const std::vector<i_t>& key,
                         size_t key_range,
                         std::vector<i_t>& order,
                         std::vector<i_t>& scratch,
                         std::vector<i_t>& count)
 {
-  const size_t nnz = order.size();
+  const size_t nnz = key.size();
   count.assign(key_range + 1, 0);
-  for (size_t t = 0; t < nnz; ++t) {
-    count[key[order[t]] + 1]++;
+  // The histogram is independent of the permutation. Only the scatter must be stable.
+  for (auto k : key) {
+    count[k + 1]++;
   }
   for (size_t v = 0; v < key_range; ++v) {
     count[v + 1] += count[v];
   }
   for (size_t t = 0; t < nnz; ++t) {
-    scratch[count[key[order[t]]]++] = order[t];
+    const i_t entry              = first_pass ? static_cast<i_t>(t) : order[t];
+    scratch[count[key[entry]]++] = entry;
   }
   order.swap(scratch);
 }
@@ -284,11 +286,8 @@ size_t order_by_canonical_pair(const std::vector<i_t>& rows,
     compress_canonical_pairs(rows, cols, s.row_rank, s.col_rank, s.sorted_values);
   s.order.resize(nnz);
   s.pass_scratch.resize(nnz);
-  for (size_t t = 0; t < nnz; ++t) {
-    s.order[t] = static_cast<i_t>(t);
-  }
-  counting_sort_pass(s.col_rank, num_ranks, s.order, s.pass_scratch, s.count);
-  counting_sort_pass(s.row_rank, num_ranks, s.order, s.pass_scratch, s.count);
+  counting_sort_pass<true>(s.col_rank, num_ranks, s.order, s.pass_scratch, s.count);
+  counting_sort_pass<false>(s.row_rank, num_ranks, s.order, s.pass_scratch, s.count);
   return num_ranks;
 }
 
@@ -489,6 +488,19 @@ void canonicalize_coo_matrix(std::vector<i_t>& rows,
     return;
   }
 
+  // Strict row-major order in the upper triangle excludes duplicates and transposed pairs.
+  // Each coefficient must also pass the same cutoff as a single-entry run below.
+  const f_t eps  = std::numeric_limits<f_t>::epsilon();
+  bool canonical = true;
+  for (size_t k = 0; k < nnz; ++k) {
+    if (rows[k] > cols[k] || !(std::abs(vals[k]) > eps) ||
+        (k > 0 && (rows[k - 1] > rows[k] || (rows[k - 1] == rows[k] && cols[k - 1] >= cols[k])))) {
+      canonical = false;
+      break;
+    }
+  }
+  if (canonical) { return; }
+
   // Both orientations of an off-diagonal pair share a canonical key, as do exact duplicates, so
   // ordering by it makes every group that must merge contiguous.
   order_by_canonical_pair(rows, cols, s);
@@ -499,7 +511,6 @@ void canonicalize_coo_matrix(std::vector<i_t>& rows,
 
   // Entries sharing a canonical key are now adjacent, so one walk sums each run (x^T Q x
   // semantics), maps ranks back to variable indices, and drops coefficients that cancel to ~0.
-  const f_t eps = std::numeric_limits<f_t>::epsilon();
   s.out_rows.clear();
   s.out_cols.clear();
   s.out_vals.clear();
