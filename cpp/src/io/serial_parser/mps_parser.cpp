@@ -309,7 +309,8 @@ bool try_order_upper_triangle(f_t eps,
       return false;
     }
     std::swap(rows[k - 1], rows[k]);
-    std::swap(cols[k - 1], cols[k]);
+    // Diagonal input can share one vector for both indices.
+    if (&rows != &cols) { std::swap(cols[k - 1], cols[k]); }
     std::swap(vals[k - 1], vals[k]);
   }
   return true;

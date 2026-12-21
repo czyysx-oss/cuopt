@@ -3013,6 +3013,17 @@ TEST(canonicalize_coo_matrix, sorts_decreasing_rows_with_increasing_columns)
   EXPECT_THAT(vals, ElementsAre(1.0, 4.0));
 }
 
+TEST(canonicalize_coo_matrix, swaps_shared_diagonal_indices_once)
+{
+  std::vector<int> diag    = {1, 0};
+  std::vector<double> vals = {7.0, 2.0};
+  coo_canonicalization_scratch_t<int, double> scratch;
+  canonicalize_coo_matrix(diag, diag, vals, scratch);
+
+  EXPECT_THAT(diag, ElementsAre(0, 1));
+  EXPECT_THAT(vals, ElementsAre(2.0, 7.0));
+}
+
 TEST(canonicalize_coo_matrix, sorts_a_late_inversion_within_a_row)
 {
   std::vector<int> rows    = {0, 0, 1, 1};
